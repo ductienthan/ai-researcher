@@ -1,0 +1,45 @@
+[project]
+name = "arxiv-digest"
+version = "0.1.0"
+description = "Self-hosted daily arXiv AI research digest pipeline"
+requires-python = ">=3.10"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "sqlalchemy>=2.0",
+    "psycopg[binary]>=3.2",
+    "pgvector>=0.3",
+    "pydantic-settings>=2.4",
+    "httpx>=0.27",
+    "tenacity>=8.5",
+    "structlog>=24.4",
+    "apscheduler>=3.10",
+    "sentence-transformers>=3.0",
+    "pylatexenc>=2.10",
+    "pymupdf>=1.24",
+    "anthropic>=0.34",
+    "ollama>=0.3",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.6",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

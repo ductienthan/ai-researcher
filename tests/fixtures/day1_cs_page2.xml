@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<OAI-PMH xmlns="http://www.openarchives.org/OAI/2.0/">
+  <responseDate>2026-07-16T00:00:01Z</responseDate>
+  <request verb="ListRecords" resumptionToken="CS_DAY1_TOK2">https://export.arxiv.org/oai2</request>
+  <ListRecords>
+    <record>
+      <header status="deleted">
+        <identifier>oai:arXiv.org:2507.00003</identifier>
+        <datestamp>2026-07-15</datestamp>
+        <setSpec>cs</setSpec>
+      </header>
+    </record>
+    <resumptionToken cursor="2" completeListSize="3"></resumptionToken>
+  </ListRecords>
+</OAI-PMH>

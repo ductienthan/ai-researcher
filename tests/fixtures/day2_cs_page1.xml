@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<OAI-PMH xmlns="http://www.openarchives.org/OAI/2.0/">
+  <responseDate>2026-07-17T00:00:00Z</responseDate>
+  <request verb="ListRecords" from="2026-07-16" set="cs" metadataPrefix="arXiv">https://export.arxiv.org/oai2</request>
+  <ListRecords>
+    <record>
+      <header>
+        <identifier>oai:arXiv.org:2507.00001</identifier>
+        <datestamp>2026-07-16</datestamp>
+        <setSpec>cs</setSpec>
+      </header>
+      <metadata>
+        <arXiv xmlns="http://arxiv.org/OAI/arXiv/">
+          <id>2507.00001</id>
+          <created>2026-07-15</created>
+          <authors>
+            <author>
+              <keyname>Nguyen</keyname>
+              <forenames>Anh</forenames>
+            </author>
+          </authors>
+          <title>Sparse Memory for Efficient Transformers (v2, revised)</title>
+          <categories>cs.AI cs.LG</categories>
+          <abstract>Revised with new experiments on longer contexts.</abstract>
+          <license>http://creativecommons.org/licenses/by/4.0/</license>
+        </arXiv>
+      </metadata>
+    </record>
+  </ListRecords>
+</OAI-PMH>

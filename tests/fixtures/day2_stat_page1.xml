@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<OAI-PMH xmlns="http://www.openarchives.org/OAI/2.0/">
+  <responseDate>2026-07-17T00:00:01Z</responseDate>
+  <request verb="ListRecords" from="2026-07-16" set="stat" metadataPrefix="arXiv">https://export.arxiv.org/oai2</request>
+  <ListRecords>
+  </ListRecords>
+</OAI-PMH>

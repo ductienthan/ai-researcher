@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<OAI-PMH xmlns="http://www.openarchives.org/OAI/2.0/">
+  <responseDate>2026-07-16T00:00:02Z</responseDate>
+  <request verb="ListRecords" from="2026-07-15" set="stat" metadataPrefix="arXiv">https://export.arxiv.org/oai2</request>
+  <ListRecords>
+    <record>
+      <header>
+        <identifier>oai:arXiv.org:2507.00004</identifier>
+        <datestamp>2026-07-15</datestamp>
+        <setSpec>stat</setSpec>
+      </header>
+      <metadata>
+        <arXiv xmlns="http://arxiv.org/OAI/arXiv/">
+          <id>2507.00004</id>
+          <created>2026-07-15</created>
+          <authors>
+            <author>
+              <keyname>Diallo</keyname>
+              <forenames>Fatou</forenames>
+            </author>
+          </authors>
+          <title>Bayesian Uncertainty Estimation for Deep Ensembles</title>
+          <categories>stat.ML cs.LG</categories>
+          <abstract>We study calibration of ensemble uncertainty estimates.</abstract>
+        </arXiv>
+      </metadata>
+    </record>
+  </ListRecords>
+</OAI-PMH>

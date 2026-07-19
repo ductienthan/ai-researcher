@@ -1,0 +1,13 @@
+# Verify against https://claude.com/pricing before trusting these — they change.
+# Sonnet 5 intro pricing expires 2026-08-31 -> $3/$15 after that. Set a reminder.
+
+models:
+  claude-haiku-4-5-20251001: {input: 1.00, output: 5.00}
+  claude-sonnet-5:           {input: 2.00, output: 10.00}   # intro rate thru 2026-08-31
+  claude-opus-4-8:           {input: 5.00, output: 25.00}
+
+multipliers:
+  cache_write_5m: 1.25
+  cache_write_1h: 2.00
+  cache_read: 0.10
+  batch: 0.50

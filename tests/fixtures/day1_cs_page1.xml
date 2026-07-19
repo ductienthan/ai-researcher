@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<OAI-PMH xmlns="http://www.openarchives.org/OAI/2.0/">
+  <responseDate>2026-07-16T00:00:00Z</responseDate>
+  <request verb="ListRecords" from="2026-07-15" set="cs" metadataPrefix="arXiv">https://export.arxiv.org/oai2</request>
+  <ListRecords>
+    <record>
+      <header>
+        <identifier>oai:arXiv.org:2507.00001</identifier>
+        <datestamp>2026-07-15</datestamp>
+        <setSpec>cs</setSpec>
+      </header>
+      <metadata>
+        <arXiv xmlns="http://arxiv.org/OAI/arXiv/">
+          <id>2507.00001</id>
+          <created>2026-07-15</created>
+          <authors>
+            <author>
+              <keyname>Nguyen</keyname>
+              <forenames>Anh</forenames>
+              <affiliation>Fake University</affiliation>
+            </author>
+          </authors>
+          <title>Sparse Memory for Efficient Transformers</title>
+          <categories>cs.AI cs.LG</categories>
+          <abstract>We propose a trainable KV-cache eviction policy learned end-to-end.</abstract>
+          <license>http://creativecommons.org/licenses/by/4.0/</license>
+        </arXiv>
+      </metadata>
+    </record>
+    <record>
+      <header>
+        <identifier>oai:arXiv.org:2507.00002</identifier>
+        <datestamp>2026-07-15</datestamp>
+        <setSpec>cs</setSpec>
+      </header>
+      <metadata>
+        <arXiv xmlns="http://arxiv.org/OAI/arXiv/">
+          <id>2507.00002</id>
+          <created>2026-07-15</created>
+          <authors>
+            <author>
+              <keyname>Petrova</keyname>
+              <forenames>Elena</forenames>
+            </author>
+          </authors>
+          <title>A Numerical Analysis of Combinatorial Graphs</title>
+          <categories>math.CO cs.NA</categories>
+          <abstract>Outside our category allowlist -- should be filtered client-side.</abstract>
+        </arXiv>
+      </metadata>
+    </record>
+    <resumptionToken cursor="0" completeListSize="3">CS_DAY1_TOK2</resumptionToken>
+  </ListRecords>
+</OAI-PMH>
