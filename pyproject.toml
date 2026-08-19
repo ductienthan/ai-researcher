@@ -20,6 +20,7 @@ dependencies = [
     "anthropic>=0.34",
     "ollama>=0.3",
     "pyyaml>=6.0",
+    "scikit-learn>=1.5",
 ]
 
 [project.optional-dependencies]

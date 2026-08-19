@@ -28,6 +28,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from arxiv_digest.agents.analyst import SYNTHESIS_MODEL, run_single_deep_dive
+from arxiv_digest.agents.cross_paper_tools import build_cross_paper_tools
 from arxiv_digest.agents.loop import run_bounded_loop
 from arxiv_digest.agents.scout import OllamaClient
 from arxiv_digest.agents.tools import READ_ONLY_TOOLS, Tool
@@ -45,8 +46,11 @@ where they exist. Use query_digest, search_papers, get_paper_detail, and \
 get_spend_summary as needed. If a rerun_deep_dive tool is available and the user is \
 clearly asking for a fresh or deeper analysis of a specific paper that doesn't have one \
 yet, you may use it -- but it costs real money (a few cents), so only reach for it when \
-the request is unambiguous, and mention in your final answer what it cost. When you \
-have an answer, respond in plain text, not JSON."""
+the request is unambiguous, and mention in your final answer what it cost. If \
+find_citing_papers or compare_papers tools are available, use them for questions about \
+what cites a paper or how two papers differ -- compare_papers also costs a small amount, \
+mention it in your answer when used. When you have an answer, respond in plain text, \
+not JSON."""
 
 
 def _rerun_deep_dive_tool(anthropic_api_key: str, guard: BudgetGuard, run_id: str, log) -> Tool:
@@ -106,6 +110,7 @@ def run_ask(
     daily_budget_usd: float,
     per_paper_ceiling_usd: float,
     allow_spend: bool = False,
+    semantic_scholar_base_url: str = "https://api.semanticscholar.org/graph/v1",
 ) -> AskResult:
     run_id = str(uuid4())
     log = get_logger(stage="ask", run_id=run_id)
@@ -126,6 +131,12 @@ def run_ask(
             spend_tool = _rerun_deep_dive_tool(anthropic_api_key, guard, run_id, log)
             registry[spend_tool.name] = spend_tool
             tool_names.append(spend_tool.name)
+
+            for cross_paper_tool in build_cross_paper_tools(
+                anthropic_api_key, guard, run_id, semantic_scholar_base_url, log
+            ):
+                registry[cross_paper_tool.name] = cross_paper_tool
+                tool_names.append(cross_paper_tool.name)
 
         loop_result = run_bounded_loop(
             session,

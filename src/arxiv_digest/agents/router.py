@@ -1,16 +1,21 @@
 """Budget-aware router -- deterministic, NOT an LLM call.
 
-Runs between the scout and the analyst. Merges what the original design
-had as two separate things -- a fixed top-N prefilter cutoff and the
-Phase 5 budget guard's pre-flight check -- into one allocation pass:
+Runs between the scout and the analyst. This is a *different* top-N cut
+than Phase 3's prefilter: prefilter (stages/prefilter.py) cuts on
+relevance/bandwidth before any LLM has touched the paper, gating what
+Acquire even downloads. This router cuts on dollars, after the scout has
+already produced a free judgment for every prefiltered paper -- merging
+what the original design had as two separate things (the router's own
+allocation logic and the Phase 5 budget guard's pre-flight check) into one
+pass:
 
 1. Papers the scout marked NOT deep_dive_worthy go straight to
    'local_only' (they'll still appear in the digest via the scout's
    condensed_doc, just without a paid deep dive).
 2. The rest are ranked by `priority_score` (the scout's own judgment of
-   investigation payoff -- a free signal it already produced) with
-   `prefilter_score` as a tiebreaker (Phase 3's embedding similarity,
-   also free).
+   investigation payoff -- a free signal it already produced, with
+   Phase 11's watch boost folded in additively) with `prefilter_score` as
+   a tiebreaker (Phase 3's embedding similarity, also free).
 3. Walk the ranked list spending a fixed per-paper cost estimate against
    `daily_budget_usd`; the moment the running total would exceed budget,
    every remaining paper gets 'deferred_budget' instead of 'routed_for_deep_dive'.
@@ -86,7 +91,10 @@ def run_router(
                 continue
             worthy.append((paper, local))
 
-        worthy.sort(key=lambda pair: (pair[1].priority_score, pair[0].prefilter_score or 0.0), reverse=True)
+        worthy.sort(
+            key=lambda pair: (pair[1].priority_score + pair[0].watch_boost, pair[0].prefilter_score or 0.0),
+            reverse=True,
+        )
 
         reserved = 0.0
         for paper, local in worthy:

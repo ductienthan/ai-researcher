@@ -46,7 +46,7 @@ def make_tar_gz(files: dict[str, bytes]) -> bytes:
     return buf.getvalue()
 
 
-def seed_paper(session_factory, arxiv_id: str = "2507.00001", status: str = "discovered") -> int:
+def seed_paper(session_factory, arxiv_id: str = "2507.00001", status: str = "prefiltered") -> int:
     with session_factory() as session:
         paper = Paper(
             arxiv_id=arxiv_id,
@@ -196,7 +196,7 @@ def test_circuit_breaker_trips_and_aborts_remaining_papers(tmp_path):
                     primary_category="cs.AI",
                     categories=["cs.AI"],
                     datestamp=date(2026, 7, 15),
-                    status="discovered",
+                    status="prefiltered",
                 )
             )
         session.commit()
@@ -214,11 +214,11 @@ def test_circuit_breaker_trips_and_aborts_remaining_papers(tmp_path):
         failed_count = session.execute(
             select(func.count()).select_from(Paper).where(Paper.status == "failed_acquire")
         ).scalar_one()
-        still_discovered = session.execute(
-            select(func.count()).select_from(Paper).where(Paper.status == "discovered")
+        still_prefiltered = session.execute(
+            select(func.count()).select_from(Paper).where(Paper.status == "prefiltered")
         ).scalar_one()
     assert failed_count == 3
-    assert still_discovered == 2
+    assert still_prefiltered == 2
 
 
 def test_withdrawn_paper_does_not_count_toward_circuit_breaker(tmp_path):
@@ -235,7 +235,7 @@ def test_withdrawn_paper_does_not_count_toward_circuit_breaker(tmp_path):
                 primary_category="cs.AI",
                 categories=["cs.AI"],
                 datestamp=date(2026, 7, 15),
-                status="discovered",
+                status="prefiltered",
             )
         )
         session.commit()

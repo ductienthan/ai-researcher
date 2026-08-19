@@ -1,9 +1,9 @@
 """Stage 4 — Extract: orchestrates the LaTeX-source path (latex.py) and,
 for papers without usable LaTeX source, the vision-OCR fallback
-(vision.py). The fallback isn't implemented until Phase 8, so today those
-papers (and ones with a malformed/unparsable source archive) land on
-`failed_extract` rather than `dead` -- nothing is permanently wrong with
-them, a later reprocessing pass can pick them back up once Phase 8 ships.
+(vision.py, Phase 8). If the vision path itself fails (e.g. a PDF that
+also fails to rasterize), the paper lands on `failed_extract` rather than
+`dead` -- nothing is permanently wrong with it, a later reprocessing pass
+can pick it back up.
 
 `dead` stays reserved for withdrawn papers (404 at Acquire, Phase 1/2).
 """
@@ -23,7 +23,7 @@ from arxiv_digest.logging_config import get_logger
 from arxiv_digest.models import Artifact, Extraction, Paper
 from arxiv_digest.stages.acquire import extract_tar_members
 from arxiv_digest.stages.extract.latex import ExtractionResult, extract_from_source
-from arxiv_digest.stages.extract.vision import vision_ocr_extract
+from arxiv_digest.stages.extract.vision import VisionOCRClient, vision_ocr_extract
 
 
 @dataclass
@@ -46,12 +46,19 @@ def load_source_files(source_kind: str, source_path: Path, arxiv_id: str) -> dic
     raise TerminalError(f"unsupported source_kind for LaTeX extraction: {source_kind!r}")
 
 
-def _extract_one(artifact: Artifact | None, paper: Paper, inline_threshold: int) -> ExtractionResult:
+def _extract_one(
+    artifact: Artifact | None,
+    paper: Paper,
+    inline_threshold: int,
+    ocr_client: VisionOCRClient | None,
+    ollama_model: str,
+    ollama_host: str,
+) -> ExtractionResult:
     if artifact is None or not artifact.source_kind:
         raise TerminalError("no artifact/source_kind recorded for this paper")
 
     if artifact.source_kind in ("pdf_only", "unknown"):
-        return vision_ocr_extract(artifact)  # raises TerminalError until Phase 8
+        return vision_ocr_extract(artifact, ocr_client, ollama_model, ollama_host)
 
     files = load_source_files(artifact.source_kind, Path(artifact.source_path), paper.arxiv_id)
     try:
@@ -59,7 +66,7 @@ def _extract_one(artifact: Artifact | None, paper: Paper, inline_threshold: int)
     except TerminalError:
         # Malformed LaTeX archive, but we still have the PDF -- same
         # fallback path as pdf_only.
-        return vision_ocr_extract(artifact)
+        return vision_ocr_extract(artifact, ocr_client, ollama_model, ollama_host)
 
 
 def _write_extraction(session: Session, paper: Paper, extraction: ExtractionResult) -> None:
@@ -82,6 +89,9 @@ def run_extract(
     session_factory: sessionmaker[Session],
     inline_threshold: int = 8,
     limit: int | None = None,
+    ocr_client: VisionOCRClient | None = None,
+    ollama_model: str = "gemma4:12b",
+    ollama_host: str = "http://localhost:11434",
 ) -> ExtractRunResult:
     run_id = str(uuid4())
     log = get_logger(stage="extract", run_id=run_id)
@@ -97,7 +107,9 @@ def run_extract(
         for paper in papers:
             artifact = session.get(Artifact, paper.id)
             try:
-                extraction = _extract_one(artifact, paper, inline_threshold)
+                extraction = _extract_one(
+                    artifact, paper, inline_threshold, ocr_client, ollama_model, ollama_host
+                )
                 _write_extraction(session, paper, extraction)
                 paper.status = "extracted"
                 session.commit()

@@ -120,15 +120,28 @@ class OllamaClient:
 
 def _to_ollama_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Translate the loop's normalized messages into Ollama's chat format.
-    TODO before first real run: confirm the exact tool-result message shape
-    against the installed ollama>=0.3 client -- SDK tool-result role naming
-    has shifted across versions, and this needs a smoke test against a real
-    `ollama serve` + gemma4 pull, not just a read of the docs."""
+    Verified against the installed ollama>=0.3 client's `Message` model
+    (ollama._types.Message): `content` must be `str | None`, and pending
+    tool calls go in a separate `tool_calls` field shaped
+    `[{"function": {"name": str, "arguments": dict}}]` -- NOT inline in
+    `content` the way agents/loop.py's provider-agnostic assistant message
+    (`{"role": "assistant", "content": [ToolCall, ...]}`) represents them."""
     out: list[dict[str, Any]] = []
     for m in messages:
         if m["role"] == "tool":
             for result in m["content"]:
                 out.append({"role": "tool", "content": json.dumps(result["content"])})
+        elif m["role"] == "assistant" and isinstance(m["content"], list):
+            out.append(
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {"function": {"name": call["name"], "arguments": call["args"]}}
+                        for call in m["content"]
+                    ],
+                }
+            )
         else:
             out.append(m)
     return out

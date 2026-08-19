@@ -29,17 +29,18 @@ any -> skipped_ratelimited
 (agents/router.py, docs/adr/0001) rather than a fixed prefilter/budget
 stage -- see that module's docstring for the allocation logic.
 
-Note on `papers.embedding`: the design doc's schema puts a pgvector
-VECTOR(384) column directly on `papers`. That column is added in Phase 3
-(via a migration, once pgvector is actually wired up) rather than here, so
-Phase 1/2 stay testable against plain SQLite with no extension dependency.
+Note on `papers.embedding`: added in Phase 3 via `EmbeddingType` (below) --
+a real pgvector VECTOR(384) on Postgres, plain JSON list[float] on every
+other dialect, so SQLite-backed tests keep working with no extension
+dependency while Phase 3's own scoring (computed in Python) works
+identically on both.
 """
 
 from datetime import date, datetime, timezone
 
 from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
-from sqlalchemy.types import JSON
+from sqlalchemy.types import JSON, TypeDecorator
 
 
 def _utcnow() -> datetime:
@@ -48,6 +49,29 @@ def _utcnow() -> datetime:
 
 class Base(DeclarativeBase):
     pass
+
+
+class EmbeddingType(TypeDecorator):
+    """384-dim embedding column (Phase 3). Resolves to a real pgvector
+    `Vector(384)` on Postgres (so `get_similar_papers`'s cosine_distance
+    query works), and to a plain JSON list[float] on every other dialect --
+    which is what the SQLite in-memory engine every test in this repo uses
+    (`db.init_db` via `create_engine("sqlite:///:memory:")`) needs, since
+    pgvector's type has no SQLite implementation. Phase 3's own scoring
+    (stages/prefilter.py) never relies on SQL-side vector ops -- it computes
+    cosine similarity in Python -- specifically so it works identically on
+    both backends; only agents/tools.py's ANN lookup is Postgres-only, and
+    that already degrades gracefully off-Postgres."""
+
+    impl = JSON
+    cache_ok = True
+
+    def load_dialect_impl(self, dialect):
+        if dialect.name == "postgresql":
+            from pgvector.sqlalchemy import Vector
+
+            return dialect.type_descriptor(Vector(384))
+        return dialect.type_descriptor(JSON())
 
 
 class Paper(Base):
@@ -72,6 +96,12 @@ class Paper(Base):
 
     # Populated in Phase 3.
     prefilter_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    embedding: Mapped[list[float] | None] = mapped_column(EmbeddingType, nullable=True)
+    # Additive boost from Phase 11 author/topic watches, folded into the
+    # router's ranking key alongside priority_score -- see agents/router.py
+    # and stages/prefilter.py. Lives here (not a Phase 11 migration) since
+    # Phase 3 already touches every discovered paper once.
+    watch_boost: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
 
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="discovered", index=True)
 
@@ -256,6 +286,92 @@ class Run(Base):
     cost_usd: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     error_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="running")  # running|completed|failed
+
+
+class CitationCache(Base):
+    """Cache for Semantic Scholar citation lookups (Phase 10,
+    agents/cross_paper_tools.py's `find_citing_papers` tool) -- avoids
+    re-hitting the external, rate-limited API for repeat `ask` questions
+    about the same paper within the tool's own TTL check (done in code,
+    not enforced by this table)."""
+
+    __tablename__ = "citation_cache"
+
+    arxiv_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+class Watch(Base):
+    """Author/topic watch (Phase 11) -- boosts `Paper.watch_boost` during
+    prefilter so specific authors/topics reach the analyst even when
+    embedding similarity alone wouldn't have made the cut."""
+
+    __tablename__ = "watches"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    type: Mapped[str] = mapped_column(String(16), nullable=False, index=True)  # 'author' | 'topic'
+    value: Mapped[str] = mapped_column(Text, nullable=False)
+    boost_weight: Mapped[float] = mapped_column(Float, nullable=False, default=0.2)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+class WatchMatch(Base):
+    """One row per paper/watch hit (Phase 11) -- the auditability trail for
+    "why did this paper get boosted", parallel to how AgentTrace answers
+    "why did the agent do that" for the agentic stages."""
+
+    __tablename__ = "watch_matches"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    paper_id: Mapped[int] = mapped_column(Integer, ForeignKey("papers.id", ondelete="CASCADE"), index=True)
+    watch_id: Mapped[int] = mapped_column(Integer, ForeignKey("watches.id", ondelete="CASCADE"))
+    run_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+class WeeklyDigest(Base):
+    """One row per weekly synthesis run (Phase 12) -- `clusters` is a list
+    of {theme_name, summary, paper_ids}, written once per week alongside
+    (not replacing) the nightly per-paper digest."""
+
+    __tablename__ = "weekly_digests"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    week_start: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    week_end: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    clusters: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+class CodeLink(Base):
+    """One row per paper with a detected code repo (Phase 13) -- a
+    separate one-row-per-paper table, matching the Artifact/Extraction
+    pattern rather than bloating `Paper` with an optional column."""
+
+    __tablename__ = "code_links"
+
+    paper_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("papers.id", ondelete="CASCADE"), primary_key=True
+    )
+    url: Mapped[str] = mapped_column(Text, nullable=False)
+    verified: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+class Feedback(Base):
+    """Thumbs-up/down signal (Phase 14) -- once >=50 up-votes accumulate,
+    stages/prefilter.py's `compute_centroid` blends a centroid of liked
+    papers into prefilter scoring, alongside (not replacing) the
+    hand-written INTEREST_PROFILE."""
+
+    __tablename__ = "feedback"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    paper_id: Mapped[int] = mapped_column(Integer, ForeignKey("papers.id", ondelete="CASCADE"), index=True)
+    signal: Mapped[str] = mapped_column(String(8), nullable=False)  # 'up' | 'down'
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
 
 class AgentTrace(Base):

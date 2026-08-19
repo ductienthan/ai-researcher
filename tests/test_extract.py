@@ -23,16 +23,41 @@ import io
 import tarfile
 from datetime import date
 
+import fitz
 import pytest
 from pylatexenc.latexwalker import LatexWalker
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 
 from arxiv_digest.db import init_db, make_session_factory
 from arxiv_digest.errors import TerminalError
-from arxiv_digest.models import Artifact, Extraction, Paper, PipelineError
+from arxiv_digest.models import Artifact, Extraction, Paper
 from arxiv_digest.stages.extract import run_extract
 from arxiv_digest.stages.extract.latex import extract_from_source, find_main_tex
+
+
+def make_minimal_pdf(text: str = "hello world") -> bytes:
+    """A real, rasterizable single-page PDF -- Phase 8's vision-OCR
+    fallback (extract/vision.py) uses PyMuPDF to open and rasterize the
+    file, so tests exercising that path need genuine PDF bytes, not the
+    `b"%PDF-fake"` placeholder used elsewhere in this file for tests that
+    never reach the vision path."""
+    doc = fitz.open()
+    doc.new_page().insert_text((72, 72), text)
+    return doc.tobytes()
+
+
+class FakeVisionOCRClient:
+    """Duck-types vision.VisionOCRClient -- no real Ollama call, so these
+    tests don't depend on a live multimodal model being available."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.calls = 0
+
+    def transcribe_page(self, image_bytes: bytes) -> str:
+        self.calls += 1
+        return self.text
 
 
 def make_test_session_factory():
@@ -55,7 +80,14 @@ def make_tar_gz(files: dict[str, bytes]) -> bytes:
     return buf.getvalue()
 
 
-def seed_acquired_paper(session_factory, tmp_path, arxiv_id: str, source_kind: str, source_bytes: bytes | None) -> int:
+def seed_acquired_paper(
+    session_factory,
+    tmp_path,
+    arxiv_id: str,
+    source_kind: str,
+    source_bytes: bytes | None,
+    pdf_bytes: bytes | None = None,
+) -> int:
     with session_factory() as session:
         paper = Paper(
             arxiv_id=arxiv_id,
@@ -72,7 +104,10 @@ def seed_acquired_paper(session_factory, tmp_path, arxiv_id: str, source_kind: s
 
         pdf_path = tmp_path / arxiv_id / "paper.pdf"
         pdf_path.parent.mkdir(parents=True, exist_ok=True)
-        pdf_path.write_bytes(b"%PDF-fake")
+        # Not a real PDF by default -- fine for tests that never reach the
+        # vision-OCR path (LaTeX-source success cases); tests exercising
+        # that path pass a real rasterizable `pdf_bytes` (make_minimal_pdf()).
+        pdf_path.write_bytes(pdf_bytes if pdf_bytes is not None else b"%PDF-fake")
 
         source_path = None
         if source_bytes is not None:
@@ -264,24 +299,32 @@ def test_run_extract_gz_tex_single_file(tmp_path):
         assert len(extraction.equations) == 2  # gather env + displaymath
 
 
-def test_run_extract_pdf_only_defers_to_failed_extract(tmp_path):
+def test_run_extract_pdf_only_uses_vision_ocr_fallback(tmp_path):
+    """Phase 8: pdf_only papers now go through vision OCR instead of
+    unconditionally deferring to failed_extract."""
     session_factory = make_test_session_factory()
-    paper_id = seed_acquired_paper(session_factory, tmp_path, "2507.00012", "pdf_only", None)
+    paper_id = seed_acquired_paper(
+        session_factory, tmp_path, "2507.00012", "pdf_only", None, pdf_bytes=make_minimal_pdf()
+    )
+    fake_ocr = FakeVisionOCRClient(
+        "Transcribed page with $x^2$ inline math and $$E = mc^2$$ display math."
+    )
 
-    result = run_extract(session_factory)
+    result = run_extract(session_factory, ocr_client=fake_ocr)
 
-    assert (result.extracted, result.deferred) == (0, 1)
+    assert (result.extracted, result.deferred) == (1, 0)
+    assert fake_ocr.calls == 1
     with session_factory() as session:
         paper = session.get(Paper, paper_id)
-        assert paper.status == "failed_extract"
-        errors = session.execute(
-            select(PipelineError).where(PipelineError.paper_id == paper_id)
-        ).scalars().all()
-        assert len(errors) == 1
-        assert "Phase 8" in errors[0].message
+        assert paper.status == "extracted"
+        extraction = session.get(Extraction, paper_id)
+        assert extraction.method == "vision_ocr"
+        assert len(extraction.equations) == 2  # one display, one inline
 
 
-def test_run_extract_malformed_source_defers_to_failed_extract(tmp_path):
+def test_run_extract_malformed_source_falls_back_to_vision_ocr(tmp_path):
+    """A source archive with no \\documentclass still has a real PDF --
+    Phase 8's fallback picks it up instead of deferring."""
     session_factory = make_test_session_factory()
     paper_id = seed_acquired_paper(
         session_factory,
@@ -289,19 +332,24 @@ def test_run_extract_malformed_source_defers_to_failed_extract(tmp_path):
         "2507.00013",
         "tar",
         make_tar_gz({"notes.tex": b"no documentclass here"}),
+        pdf_bytes=make_minimal_pdf(),
     )
+    fake_ocr = FakeVisionOCRClient("Fallback transcription, no math here.")
 
-    result = run_extract(session_factory)
+    result = run_extract(session_factory, ocr_client=fake_ocr)
 
-    assert result.deferred == 1
+    assert result.extracted == 1
     with session_factory() as session:
         paper = session.get(Paper, paper_id)
-        assert paper.status == "failed_extract"
+        assert paper.status == "extracted"
+        assert session.get(Extraction, paper_id).method == "vision_ocr"
 
 
 def test_run_extract_isolates_per_paper_failures(tmp_path):
     """One paper's failure must never kill the run (§8.1) -- seed one good
-    paper and one malformed paper, confirm the good one still succeeds."""
+    paper and one paper whose PDF is also unrasterizable garbage (so even
+    the vision-OCR fallback can't save it), confirm the good one still
+    succeeds regardless."""
     session_factory = make_test_session_factory()
     good_id = seed_acquired_paper(
         session_factory, tmp_path, "2507.00014", "tar", make_tar_gz({"main.tex": PAPER_KL_LOSS})
@@ -311,7 +359,7 @@ def test_run_extract_isolates_per_paper_failures(tmp_path):
     result = run_extract(session_factory)
 
     assert result.extracted == 1
-    assert result.deferred == 1
+    assert result.failed == 1
     with session_factory() as session:
         assert session.get(Paper, good_id).status == "extracted"
         assert session.get(Paper, bad_id).status == "failed_extract"

@@ -4,6 +4,8 @@ Derived from the architecture design (v1.0, 2026-07-15). This turns §10's build
 
 Phases 4-6 below are superseded by [docs/adr/0001-agentic-pipeline.md](docs/adr/0001-agentic-pipeline.md) (2026-07-18): the two LLM stages are now bounded, tool-using agents rather than fixed prompts, and there's a new Phase 9 for an on-demand `ask` CLI agent. Phase numbers and Done-when criteria are kept so this still reads as a build order; the Tasks lists point at `src/arxiv_digest/agents/` instead of `src/arxiv_digest/stages/local_llm.py` / `deep_llm.py`.
 
+Phases 10-14 (added 2026-07-26) are capability extensions on top of a working Phase 1-9 core — don't start any of them before the nightly pipeline and `ask` agent are trustworthy. They elevate two stubs already listed under Phase 8 (weekly clustering → Phase 12, feedback loop → Phase 14) into fully scoped phases, and add three genuinely new capabilities (Phase 10, 11, 13).
+
 ## Prerequisites (Phase 0)
 
 - Python 3.12, PostgreSQL 16 with `pgvector` extension, Docker + Docker Compose installed.
@@ -124,6 +126,63 @@ Tasks:
 - `agents/analyst.run_single_deep_dive`: synchronous (non-batched) version of the Phase 5 analyst for one paper, since an interactive question can't wait for tonight's batch.
 
 Done when: `ask "what got flagged yesterday"` answers correctly against a populated DB with zero spend, and `ask "give me a deep dive on <arxiv_id>" --allow-spend` produces a `deep_analysis` row and reports its cost.
+
+## Phase 10 — Ask agent: cross-paper research tools
+
+Scope: extend `agents/ask.py`'s tool set beyond the local DB lookups already in Phase 9, so `ask` can answer comparative/citation questions instead of only "what got flagged yesterday."
+
+Tasks:
+- `find_citing_papers(arxiv_id)`: check newly discovered papers' abstracts/references for mentions of a given arxiv_id or title (Semantic Scholar API lookup, cached) — flag papers that appear to build on or contradict a given one.
+- `compare_papers(id1, id2)` tool: pull both papers' `deep_analysis` (or `local_analysis` if no deep dive exists) rows and produce a structured diff (approach, claimed novelty, benchmarks) — a Haiku call, budget-guarded like `rerun_deep_dive`.
+- Add both to the `ask` tool set behind `--allow-spend` where they touch a paid model or an external, rate-limited API — consistent with the existing rule that the flag grants permission to try, not to ignore budget.
+
+Done when: `ask "what's cited paper X since it came out"` and `ask "compare 2601.xxxxx and 2601.yyyyy" --allow-spend` produce coherent structured answers against a populated DB.
+
+## Phase 11 — Author/topic watch (priority boosting)
+
+Scope: a `watches` table + CLI subcommands so specific authors or topics get boosted before the router allocates budget, instead of relying on embedding similarity alone.
+
+Tasks:
+- `watches` table: `type` (author|topic), `value`, `boost_weight`.
+- CLI: `python -m arxiv_digest.pipeline watch add author "Author Name"` / `watch add topic "..."` / `watch list` / `watch remove`.
+- Apply the boost during Phase 3 pre-filter (author exact-match on parsed author list) and fold it into Phase 4's `priority_score` alongside `prefilter_score` — additive, not a replacement for embedding similarity.
+- Log which papers were boosted and why (`agent_traces` or a lighter `watch_matches` table) so router allocation stays auditable, per the debuggability constraint in docs/adr/0001.
+
+Done when: adding a watched author causes their next paper to reach the analyst even if its embedding score alone wouldn't have made the top-40 cut, and the reason is visible in the trace.
+
+## Phase 12 — Weekly synthesis agent
+
+Scope: elevate Phase 8's "weekly topic clustering" stub into a scheduled agent turn that writes a short field-level summary, distinct from the nightly per-paper digest.
+
+Tasks:
+- Cluster the week's `papers` embeddings (existing pgvector column) with a lightweight method (k-means or HDBSCAN over ~7 days of vectors) — free, no LLM call.
+- One Haiku call per cluster (not per paper) summarizing the theme and which papers belong to it — bounded and budget-guarded like the analyst.
+- Render as a `/digest/weekly/{week}` endpoint and markdown file, delivered via the same channel as Phase 7's daily digest.
+- Wire into `APScheduler` for a weekly run (e.g. Sunday) alongside the nightly job.
+
+Done when: a real week's papers produce 3-6 clusters with human-readable theme names that match what you'd label them yourself.
+
+## Phase 13 — Reproducibility signal
+
+Scope: a free, heuristic-only signal — no LLM call — flagging whether a paper has an available code repo.
+
+Tasks:
+- Regex/heuristic scan of abstract + first-page text (already extracted in Phase 2) for GitHub/GitLab/HuggingFace URLs or phrases like "code available at."
+- Store `has_code_link: bool` + extracted URL on `papers` (or `extractions`); surface it in the digest render (Phase 7) as a badge.
+- Optional: a background check that the linked repo actually resolves (HEAD request, cached) — decoupled from the nightly run so it can't block discovery.
+
+Done when: a spot check of 20 known papers-with-code correctly flags 18+ as `has_code_link = true` with zero paid calls.
+
+## Phase 14 — Personalization feedback loop
+
+Scope: elevate Phase 8's "thumbs-up feedback loop" stub into the mechanism that actually replaces the hand-written interest profile from Phase 3.
+
+Tasks:
+- `feedback` table: `paper_id`, `signal` (up|down), `timestamp`; CLI capture at minimum for v1 (`ask feedback up <arxiv_id>`) — webhook/email-reply parsing is a stretch goal, not required for Done.
+- Once ≥50 up-votes accumulate, compute a centroid embedding of liked papers; use it alongside (not replacing, until proven out) the hand-written profile in Phase 3's cosine-similarity scoring.
+- Track prefilter precision before/after the switch (did the top-40 list get more relevant, judged by your own subsequent feedback) to decide whether to fully cut over.
+
+Done when: after 50 labeled papers, the centroid-based `prefilter_score` correlates at least as well with your feedback as the hand-written profile did, measured over a week of runs.
 
 ## Cross-cutting, build alongside every phase
 

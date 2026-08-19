@@ -53,6 +53,22 @@ class Settings(BaseSettings):
     # Scheduling
     digest_schedule_cron: str = "0 6 * * *"
     digest_timezone: str = "America/Los_Angeles"
+    weekly_schedule_cron: str = "0 7 * * 0"  # Sunday 07:00, after the daily digest
+
+    # Digest delivery (Phase 7) -- Slack only for now; email needs real SMTP
+    # credentials to test against, so it's a documented follow-up, not built.
+    slack_webhook_url: str = ""
+
+    # Digest output
+    digests_dir: str = "data/digests"
+
+    # Data-quality alarm thresholds (Phase 8, alarms.py) -- §8.5 in the
+    # design doc isn't present in this repo, so these are reasonable
+    # defaults derived from the tables actually queryable, not a transcription.
+    min_daily_discovery_count: int = 50
+
+    # Cross-paper research tools (Phase 10, agents/cross_paper_tools.py)
+    semantic_scholar_base_url: str = "https://api.semanticscholar.org/graph/v1"
 
 
 @lru_cache

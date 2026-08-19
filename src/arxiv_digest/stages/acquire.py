@@ -174,7 +174,10 @@ def run_acquire(
 
     session = session_factory()
     try:
-        query = select(Paper).where(Paper.status == "discovered")
+        # Phase 3's prefilter runs before acquire in the production pipeline
+        # order ("Discover -> Pre-filter -> Acquire") and gates papers to
+        # 'prefiltered' before any bandwidth is spent on them.
+        query = select(Paper).where(Paper.status == "prefiltered")
         if limit:
             query = query.limit(limit)
         papers = session.execute(query).scalars().all()
